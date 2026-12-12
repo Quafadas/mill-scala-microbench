@@ -1,0 +1,10 @@
+out/
+.bsp/
+.metals/
+.bloop/
+.vscode/
+.idea/
+*.class
+*.log
+node_modules/
+hs_err_pid*

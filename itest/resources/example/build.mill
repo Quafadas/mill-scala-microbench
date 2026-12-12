@@ -1,0 +1,23 @@
+//| mvnDeps:
+//| - io.github.quafadas::mill-scala-microbench::PLUGIN_VERSION
+package build
+
+import mill.*
+import mill.scalalib.*
+import mill.scalajslib.*
+import mill.scalanativelib.*
+import microbench.mill.*
+
+object bench extends Module:
+  trait Shared extends PlatformScalaModule with MicrobenchModule:
+    def scalaVersion = "3.9.0"
+
+  object jvm extends Shared with MicrobenchJvmModule:
+    def forkArgs = super.forkArgs() ++ Seq("--add-modules", "jdk.incubator.vector")
+
+  object js extends Shared with MicrobenchJsModule:
+    def scalaJSVersion = "1.22.0"
+
+  object native extends Shared with MicrobenchNativeModule:
+    def scalaNativeVersion = "0.5.13"
+end bench

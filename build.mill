@@ -1,0 +1,96 @@
+//| mill-version: 1.4.1
+//| mill-jvm-version: 21
+//| mvnDeps:
+//| - com.goyeau::mill-scalafix::0.6.0
+package build
+
+import mill.*
+import mill.scalalib.*
+import mill.scalalib.publish.*
+import mill.util.VcsVersion
+import com.goyeau.mill.scalafix.ScalafixModule
+
+/** Versions shared by the modules of this build. */
+object V:
+  /** The Mill API the plugin is compiled against. Plugins run on this Mill version and newer 1.x versions. */
+  val mill = "1.4.1"
+
+  /** Must match the Scala version Mill itself is built with, so the plugin can read Mill's TASTy. */
+  val pluginScala = "3.9.0"
+
+  /** Oldest Scala the discovery program supports. It runs on the consumer's (newer or equal) Scala version. */
+  val discoveryScala = "3.3.9"
+
+  val utest = "0.10.0-RC1"
+end V
+
+trait Published extends PublishModule:
+  def publishVersion = VcsVersion.vcsState().format()
+
+  def pomSettings = PomSettings(
+    description = "Mill plugin running JMH-style Scala benchmarks on the JVM, Scala Native and Scala.js",
+    organization = "io.github.quafadas",
+    url = "https://github.com/Quafadas/mill-scala-microbench",
+    licenses = Seq(License.`Apache-2.0`),
+    versionControl = VersionControl.github("quafadas", "mill-scala-microbench"),
+    developers = Seq(Developer("quafadas", "Simon Parten", "https://github.com/quafadas"))
+  )
+end Published
+
+/** Lists benchmark classes from TASTy. Not published on its own: the plugin embeds its jar and runs it in a subprocess
+  * on the consumer's Scala version.
+  */
+object discovery extends ScalaModule with ScalafixModule:
+  def scalaVersion = V.discoveryScala
+  def scalacOptions = super.scalacOptions() ++ Seq("-Wunused:all", "-deprecation", "-release", "11")
+  // Provided at run time, resolved at the consumer's Scala version.
+  def compileMvnDeps = Seq(mvn"org.scala-lang::scala3-tasty-inspector:${V.discoveryScala}")
+end discovery
+
+object plugin extends ScalaModule with Published with ScalafixModule:
+  def scalaVersion = V.pluginScala
+  def artifactName = "mill-scala-microbench"
+  def platformSuffix = "_mill1"
+  def scalacOptions = super.scalacOptions() ++ Seq("-Wunused:all", "-deprecation", "-release", "17")
+
+  def compileMvnDeps = Seq(mvn"com.lihaoyi::mill-libs:${V.mill}")
+
+  /** The discovery jar, shipped as a resource of the plugin jar. */
+  def discoveryResource = Task {
+    os.copy(discovery.jar().path, Task.dest / "microbench" / "mill" / "discovery.jar", createFolders = true)
+    PathRef(Task.dest)
+  }
+
+  def resources = Task { super.resources() ++ Seq(discoveryResource()) }
+
+  object test extends ScalaTests with TestModule.Utest with ScalafixModule:
+    def mvnDeps = Seq(
+      mvn"com.lihaoyi::mill-libs:${V.mill}",
+      mvn"com.lihaoyi::utest:${V.utest}"
+    )
+end plugin
+
+/** Integration tests: real Mill runs of `itest/resources/example` against the locally published plugin. */
+object itest extends ScalaModule with TestModule.Utest with ScalafixModule:
+  def scalaVersion = V.pluginScala
+  def scalacOptions = super.scalacOptions() ++ Seq("-Wunused:all", "-deprecation")
+  def mvnDeps = Seq(
+    mvn"com.lihaoyi::mill-testkit:${V.mill}",
+    mvn"com.lihaoyi::utest:${V.utest}"
+  )
+
+  def forkEnv = Task {
+    val repos = Seq(plugin.publishLocalTestRepo().path.toNIO.toUri.toASCIIString) ++
+      Seq(Task.env.getOrElse("COURSIER_REPOSITORIES", "ivy2Local|central"))
+    super.forkEnv() ++ Map(
+      "MILL_EXECUTABLE_PATH" -> millExecutable.assembly().path.toString,
+      "COURSIER_REPOSITORIES" -> repos.mkString("|"),
+      "MICROBENCH_PLUGIN_VERSION" -> plugin.publishVersion()
+    )
+  }
+
+  /** A Mill launcher of the version the plugin targets. */
+  object millExecutable extends JavaModule:
+    def mvnDeps = Seq(mvn"com.lihaoyi:mill-runner-launcher_3:${V.mill}")
+    def mainClass = Some("mill.launcher.MillLauncherMain")
+end itest
